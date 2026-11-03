@@ -125,7 +125,7 @@ export default function RecipeFormModal({ recipe, onSave, onClose }: Props) {
       // Flag ambiguous ingredients
       const flagged: DraftIngredient[] = parsed.ingredients.map(i => {
         const flags: Partial<DraftIngredient> = {};
-        if (i.amount === 0 || !i.amount) {
+        if (!isIngredientSection(i) && (i.amount === 0 || !i.amount)) {
           flags.flagged = true;
           flags.flagReason = 'Amount was unclear – please verify';
         }
@@ -327,7 +327,12 @@ export default function RecipeFormModal({ recipe, onSave, onClose }: Props) {
                   <div>
                     <label className="block text-xs font-medium mb-1">Ingredients</label>
                     <div className="space-y-2">
-                      {draft.ingredients.map((ing, i) => (
+                      {draft.ingredients.map((ing, i) => isIngredientSection(ing) ? (
+                        <div key={i} className="flex gap-2 items-center pt-2">
+                          <Heading className="w-4 h-4 text-primary flex-shrink-0" />
+                          <input className={`${inputClass} flex-1 font-serif font-semibold`} value={ing.name} onChange={e => updateDraftIngredient(i, 'name', e.target.value)} />
+                        </div>
+                      ) : (
                         <div key={i} className={`flex gap-2 items-center ${ing.flagged ? 'ring-2 ring-amber-400 rounded-md p-1' : ''}`}>
                           <input placeholder="Ingredient" className={`${inputClass} flex-1 min-w-[120px]`} value={ing.name} onChange={e => updateDraftIngredient(i, 'name', e.target.value)} />
                           <AmountInput className={`${inputClass} w-20`} value={ing.amount} onChange={v => updateDraftIngredient(i, 'amount', v)} />
@@ -345,12 +350,27 @@ export default function RecipeFormModal({ recipe, onSave, onClose }: Props) {
                   <div>
                     <label className="block text-xs font-medium mb-1">Steps</label>
                     <div className="space-y-2">
-                      {draft.instructions.map((step, i) => (
-                        <div key={i} className="flex gap-2 items-start">
-                          <span className="flex-shrink-0 w-6 h-6 rounded-full bg-primary text-primary-foreground text-xs font-bold flex items-center justify-center mt-2">{i + 1}</span>
-                          <textarea rows={2} className={`${inputClass} flex-1 resize-none`} value={step} onChange={e => updateDraftStep(i, e.target.value)} />
-                        </div>
-                      ))}
+                      {(() => {
+                        let n = 0;
+                        return draft.instructions.map((step, i) => {
+                          if (isSectionTitle(step)) {
+                            const title = step.trimStart().slice(SECTION_PREFIX.length).trim();
+                            return (
+                              <div key={i} className="flex gap-2 items-center pt-2">
+                                <Heading className="w-4 h-4 text-primary flex-shrink-0" />
+                                <input className={`${inputClass} flex-1 font-serif font-semibold`} value={title} onChange={e => updateDraftStep(i, toSectionTitle(e.target.value))} />
+                              </div>
+                            );
+                          }
+                          n += 1;
+                          return (
+                            <div key={i} className="flex gap-2 items-start">
+                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-primary text-primary-foreground text-xs font-bold flex items-center justify-center mt-2">{n}</span>
+                              <textarea rows={2} className={`${inputClass} flex-1 resize-none`} value={step} onChange={e => updateDraftStep(i, e.target.value)} />
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
                 </div>

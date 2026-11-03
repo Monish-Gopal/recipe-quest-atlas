@@ -186,6 +186,8 @@ export function parseStructuredRecipe(rawText: string): ParsedRecipeText | null 
   const instructions: string[] = [];
   const multiple = filled.length > 1;
 
+  if (multiple && !filled[0].title) filled[0].title = 'Main';
+
   filled.forEach(component => {
     if (multiple && component.title) {
       ingredients.push(createIngredientSection(component.title));
