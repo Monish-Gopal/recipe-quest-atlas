@@ -48,6 +48,11 @@ function normaliseFractions(text: string): string {
   return text.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅛⅜⅝⅞]/g, m => ` ${VULGAR[m]} `).replace(/\s+/g, ' ').trim();
 }
 
+/** Strip leading/trailing emoji and decorative symbols. */
+function stripDecor(text: string): string {
+  return text.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D\s]+$/u, '').trim();
+}
+
 const INGREDIENT_HEADING = /^(ingredients?|you\s+will\s+need|shopping\s+list)\s*:?\s*$/i;
 const METHOD_HEADING = /^(method|instructions?|directions?|steps|preparation|how\s+to\s+make(\s+it)?)\s*:?\s*$/i;
 const BULLET = /^\s*(?:[-*•–—▪]|\d+[.)]|\(\d+\))\s*/;
@@ -106,7 +111,7 @@ export function parseIngredientLine(raw: string): Ingredient | null {
 export function parseStructuredRecipe(rawText: string): ParsedRecipeText | null {
   const lines = rawText
     .split(/\r?\n/)
-    .map(l => l.replace(/\s+$/, ''))
+    .map(l => stripDecor(l))
     .filter(l => l.trim().length > 0);
 
   if (!lines.some(l => INGREDIENT_HEADING.test(l.trim())) || !lines.some(l => METHOD_HEADING.test(l.trim()))) {
