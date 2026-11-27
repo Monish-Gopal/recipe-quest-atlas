@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { Recipe, Category, CookStatus } from '@/data/types';
 import { SEED_RECIPES } from '@/data/seedRecipes';
+import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 
 const STORAGE_KEY = 'my-culinary-journey-recipes';
 const VERSION_KEY = 'my-culinary-journey-version';
@@ -46,102 +48,105 @@ function isValidRecipe(r: unknown): r is Recipe {
 
 type StatusFilter = 'all' | 'favourites' | 'cooked' | 'want-to-cook';
 
-export function useRecipes() {
-  const [recipes, setRecipes] = useState<Recipe[]>(loadRecipes);
+const TABLE = 'recipes';
+
+function toRow(r: Recipe, userId: string) {
+  return { id: r.id, user_id: userId, data: r as unknown as Json, updated_at: new Date().toISOString() };
+}
+
+export function useRecipes(userId: string) {
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<Category | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const saveFailed = useRef(false);
+  const recipesRef = useRef<Recipe[]>([]);
+  recipesRef.current = recipes;
 
   useEffect(() => {
-    const payload = JSON.stringify(recipes);
-    try {
-      // Keep the last good copy around before overwriting
-      const previous = localStorage.getItem(STORAGE_KEY);
-      if (previous) {
-        try {
-          localStorage.setItem(BACKUP_KEY, previous);
-        } catch {
-          localStorage.removeItem(BACKUP_KEY);
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      const { data, error } = await supabase.from(TABLE).select('data, created_at').order('created_at', { ascending: false });
+      if (cancelled) return;
+      if (error) {
+        console.error('Load failed:', error);
+        toast.error('Could not load your recipes. Please refresh.');
+        setLoading(false);
+        return;
+      }
+      let list = (data ?? []).map(row => row.data as unknown as Recipe).filter(isValidRecipe);
+      if (list.length === 0) {
+        // First sign-in: move this device's saved recipes into the account
+        const local = loadRecipes();
+        if (local.length > 0) {
+          const { error: upErr } = await supabase.from(TABLE).upsert(local.map(r => toRow(r, userId)));
+          if (upErr) {
+            console.error('Initial upload failed:', upErr);
+            toast.error('Could not copy this device\'s recipes to your account.');
+          } else {
+            list = local;
+            toast.success(`Saved ${local.length} recipe${local.length === 1 ? '' : 's'} from this device to your account.`);
+          }
         }
       }
-      localStorage.setItem(STORAGE_KEY, payload);
-      localStorage.setItem(VERSION_KEY, String(STORAGE_VERSION));
-      saveFailed.current = false;
-    } catch (err) {
-      console.error('Failed to save recipes:', err);
-      if (!saveFailed.current) {
-        saveFailed.current = true;
-        toast.error('Your recipes could not be saved — browser storage is full.', {
-          description: 'Export a backup, then remove some recipes or large custom photos.',
-          duration: 10000,
-        });
+      if (!cancelled) {
+        setRecipes(list);
+        setLoading(false);
       }
+    })();
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  const persist = useCallback(async (recipe: Recipe) => {
+    const { error } = await supabase.from(TABLE).upsert(toRow(recipe, userId));
+    if (error) {
+      console.error('Save failed:', error);
+      toast.error('Could not save that recipe. Check your connection and try again.');
     }
-  }, [recipes]);
+  }, [userId]);
 
   const addRecipe = useCallback((recipe: Omit<Recipe, 'id'>) => {
     const newRecipe: Recipe = { ...recipe, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
     setRecipes(prev => [newRecipe, ...prev]);
+    persist(newRecipe);
     return newRecipe;
-  }, []);
+  }, [persist]);
 
   const updateRecipe = useCallback((recipe: Recipe) => {
     setRecipes(prev => prev.map(r => r.id === recipe.id ? recipe : r));
-  }, []);
+    persist(recipe);
+  }, [persist]);
 
   const deleteRecipe = useCallback((id: string) => {
     setRecipes(prev => prev.filter(r => r.id !== id));
+    supabase.from(TABLE).delete().eq('id', id).then(({ error }) => {
+      if (error) {
+        console.error('Delete failed:', error);
+        toast.error('Could not delete that recipe.');
+      }
+    });
   }, []);
+
+  const patchRecipe = useCallback((id: string, change: (r: Recipe) => Recipe) => {
+    const current = recipesRef.current.find(r => r.id === id);
+    if (!current) return;
+    const next = change(current);
+    setRecipes(prev => prev.map(r => r.id === id ? next : r));
+    persist(next);
+  }, [persist]);
 
   const toggleFavourite = useCallback((id: string) => {
-    setRecipes(prev => prev.map(r => r.id === id ? { ...r, favourite: !r.favourite } : r));
-  }, []);
+    patchRecipe(id, r => ({ ...r, favourite: !r.favourite }));
+  }, [patchRecipe]);
 
   const setCookStatus = useCallback((id: string, status: CookStatus) => {
-    setRecipes(prev => prev.map(r => r.id === id ? {
+    patchRecipe(id, r => ({
       ...r,
       cookStatus: r.cookStatus === status ? 'none' : status,
       cookedAt: status === 'cooked' ? new Date().toISOString() : r.cookedAt,
-    } : r));
-  }, []);
-
-  const exportRecipes = useCallback(() => {
-    const data = JSON.stringify({ version: STORAGE_VERSION, exportedAt: new Date().toISOString(), recipes }, null, 2);
-    const blob = new Blob([data], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nom-nom-mon-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success('Backup downloaded.');
-  }, [recipes]);
-
-  const importRecipes = useCallback(async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const incoming: unknown[] = Array.isArray(parsed) ? parsed : parsed?.recipes;
-      if (!Array.isArray(incoming)) throw new Error('Unrecognised backup file');
-
-      const valid = incoming.filter(isValidRecipe).map(r => ({
-        ...r,
-        id: r.id || crypto.randomUUID(),
-      }));
-      if (valid.length === 0) throw new Error('No recipes found in that file');
-
-      setRecipes(prev => {
-        const byId = new Map(prev.map(r => [r.id, r]));
-        valid.forEach(r => byId.set(r.id, r));
-        return Array.from(byId.values());
-      });
-      toast.success(`Imported ${valid.length} recipe${valid.length === 1 ? '' : 's'}.`);
-    } catch (err) {
-      console.error('Import failed:', err);
-      toast.error(err instanceof Error ? err.message : 'Could not read that backup file.');
-    }
-  }, []);
+    }));
+  }, [patchRecipe]);
 
   const filtered = useMemo(() => {
     let result = recipes;
@@ -174,7 +179,7 @@ export function useRecipes() {
   return {
     recipes, filtered, addRecipe, updateRecipe, deleteRecipe,
     toggleFavourite, setCookStatus,
-    exportRecipes, importRecipes,
+    loading,
     search, setSearch, categoryFilter, setCategoryFilter,
     statusFilter, setStatusFilter,
     stats,

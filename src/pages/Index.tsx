@@ -1,6 +1,9 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { supabase } from '@/integrations/supabase/client';
+import AuthScreen from '@/components/AuthScreen';
 import { toast } from 'sonner';
-import { Plus, Search, BookOpen, Globe, Heart, ChefHat, BookmarkPlus } from 'lucide-react';
+import { LogOut, Plus, Search, BookOpen, Globe, Heart, ChefHat, BookmarkPlus } from 'lucide-react';
 import { useRecipes } from '@/hooks/useRecipes';
 import { Recipe, CATEGORIES, Category, categoryColors, CookStatus } from '@/data/types';
 import RecipeCard from '@/components/RecipeCard';
@@ -12,13 +15,27 @@ import DashboardInsights from '@/components/DashboardInsights';
 type View = 'dashboard' | 'map';
 
 export default function Index() {
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  if (session === undefined) return null;
+  if (!session) return <AuthScreen />;
+  return <Dashboard key={session.user.id} userId={session.user.id} />;
+}
+
+function Dashboard({ userId }: { userId: string }) {
   const {
     recipes, filtered, addRecipe, updateRecipe, deleteRecipe,
     toggleFavourite, setCookStatus,
     search, setSearch, categoryFilter, setCategoryFilter,
     statusFilter, setStatusFilter,
-    stats,
-  } = useRecipes();
+    stats, loading,
+  } = useRecipes(userId);
   const [view, setView] = useState<View>('dashboard');
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [formRecipe, setFormRecipe] = useState<Recipe | null | undefined>(undefined);
@@ -96,12 +113,22 @@ export default function Index() {
             >
               <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Add Recipe</span>
             </button>
+            <button
+              onClick={() => supabase.auth.signOut()}
+              aria-label="Sign out"
+              title="Sign out"
+              className="p-2 rounded-full text-muted-foreground hover:bg-muted transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        {view === 'dashboard' ? (
+        {loading ? (
+          <p className="text-center text-muted-foreground py-20">Loading your recipes…</p>
+        ) : view === 'dashboard' ? (
           <>
             {/* Insights */}
             <DashboardInsights recipes={recipes} />
